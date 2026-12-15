@@ -307,25 +307,52 @@ class DebugVariables {
     };
   }
 
+  /// The most characters of a string value sent to Lumide, so a huge
+  /// string doesn't travel at every stop.
+  static const maxDisplayedStringLength = 10000;
+
   Future<String?> _getSafeDebugStringValue(
     InstanceRef ref,
     String? isolateId,
   ) async {
     if (ref.kind == InstanceKind.kNull) return 'null';
 
-    if (ref.valueAsStringIsTruncated == true &&
-        ref.id != null &&
-        isolateId != null) {
-      try {
-        final obj = await _service()?.getObject(isolateId, ref.id!);
-        if (obj is Instance && obj.valueAsString != null) {
-          return obj.valueAsString;
-        }
-      } catch (_) {}
+    final preview = ref.valueAsString;
+    if (ref.valueAsStringIsTruncated != true) return preview;
+
+    final longer = await _stringPrefix(ref, isolateId);
+    final shown = longer?.valueAsString ?? preview ?? '';
+    final length = longer?.length ?? ref.length;
+    if (length != null && shown.length >= length) return shown;
+
+    return switch (length) {
+      final fullLength? => '$shown… ($fullLength characters)',
+      null => '$shown…',
+    };
+  }
+
+  /// The first [maxDisplayedStringLength] characters of the string [ref]
+  /// points to, of which the VM sent only a preview.
+  Future<Instance?> _stringPrefix(InstanceRef ref, String? isolateId) async {
+    final service = _service();
+    final objectId = ref.id;
+    if (service == null || objectId == null || isolateId == null) {
+      return null;
     }
 
-    if (ref.valueAsString case final value?) return value;
-    return null;
+    try {
+      final object = await service.getObject(
+        isolateId,
+        objectId,
+        count: maxDisplayedStringLength,
+      );
+      return switch (object) {
+        final Instance instance when instance.valueAsString != null => instance,
+        _ => null,
+      };
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<String> _debugValueToString(dynamic value, String? isolateId) async {

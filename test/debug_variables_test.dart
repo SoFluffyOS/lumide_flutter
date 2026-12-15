@@ -177,6 +177,65 @@ void main() {
     });
   });
 
+  group('strings', () {
+    InstanceRef preview(String id, int length) {
+      return InstanceRef(
+        id: id,
+        kind: InstanceKind.kString,
+        classRef: ClassRef(id: 'classes/String', name: 'String'),
+        valueAsString: 'x' * 128,
+        valueAsStringIsTruncated: true,
+        length: length,
+      );
+    }
+
+    test('sends a huge string cut short, with its length', () async {
+      final text = 'x' * 1000000;
+      service.objects['objects/big'] = Instance(
+        id: 'objects/big',
+        kind: InstanceKind.kString,
+        valueAsString: text,
+        length: text.length,
+      );
+      service.onEvaluate =
+          (frameIndex, expression) async => preview('objects/big', text.length);
+
+      final result = await variables.evaluate('big');
+
+      expect(
+          service.requestedCounts, [DebugVariables.maxDisplayedStringLength]);
+      expect(
+        result?.result,
+        '${'x' * DebugVariables.maxDisplayedStringLength}… (1000000 characters)',
+      );
+    });
+
+    test('sends a string longer than the preview whole when it fits', () async {
+      final text = 'y' * 500;
+      service.objects['objects/medium'] = Instance(
+        id: 'objects/medium',
+        kind: InstanceKind.kString,
+        valueAsString: text,
+        length: text.length,
+      );
+      service.onEvaluate = (frameIndex, expression) async =>
+          preview('objects/medium', text.length);
+
+      final result = await variables.evaluate('medium');
+
+      expect(result?.result, text);
+    });
+
+    test('marks the preview cut short when the rest can\'t be read', () async {
+      service.onEvaluate =
+          (frameIndex, expression) async => preview('objects/gone', 300);
+
+      final result = await variables.evaluate('gone');
+
+      expect(result?.result, '${'x' * 128}… (300 characters)');
+    });
+  });
+
   group('evaluate', () {
     test('lets a structured value expand until the isolate resumes', () async {
       service.objects['objects/a'] = Instance(
@@ -313,6 +372,7 @@ InstanceRef _object(String id, {String? kind}) {
 class _FakeVmService implements VmService {
   Stack stack = Stack(frames: const []);
   final Map<String, Obj> objects = {};
+  final List<int?> requestedCounts = [];
 
   @override
   Future<Stack> getStack(
@@ -331,7 +391,19 @@ class _FakeVmService implements VmService {
     int? count,
     String? idZoneId,
   }) async {
-    final object = objects[objectId];
+    requestedCounts.add(count);
+    final object = switch (objects[objectId]) {
+      Instance(kind: InstanceKind.kString, :final valueAsString?, :final length)
+          when count != null && valueAsString.length > count =>
+        Instance(
+          id: objectId,
+          kind: InstanceKind.kString,
+          valueAsString: valueAsString.substring(0, count),
+          length: length,
+          count: count,
+        ),
+      final other => other,
+    };
     if (object == null) {
       throw RPCError('getObject', 113, 'Unknown object');
     }
