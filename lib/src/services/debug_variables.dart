@@ -88,7 +88,9 @@ class DebugVariables {
   Future<List<LumideDebugStackFrame>> getStackFrames() async {
     final service = _service();
     final isolateId = _isolateId();
-    if (service == null || isolateId == null) return const [];
+    if (service == null || isolateId == null) {
+      return const [];
+    }
 
     try {
       final stack = await service.getStack(isolateId);
@@ -133,7 +135,9 @@ class DebugVariables {
 
   Future<List<LumideDebugScope>> getScopes(int frameId) async {
     final frame = _framesById[frameId];
-    if (frame == null) return const [];
+    if (frame == null) {
+      return const [];
+    }
 
     final variables = frame.vars ?? const <BoundVariable>[];
     final scopeReference = _scopeReferenceByFrameId[frameId] ??= _addReference(
@@ -208,7 +212,9 @@ class DebugVariables {
 
     try {
       final object = await service.getObject(isolateId, objectId);
-      if (object is! Instance) return const [];
+      if (object is! Instance) {
+        return const [];
+      }
 
       final result = <LumideDebugVariable>[];
 
@@ -248,7 +254,10 @@ class DebugVariables {
             mapKeyLiteral(key) ?? await _debugValueToString(key, isolateId);
         result.add(
           await _buildDebugVariable(
-            name: '[${keyLabel.isEmpty ? '<key>' : keyLabel}]',
+            name: switch (keyLabel.isEmpty) {
+              true => '[<key>]',
+              false => '[$keyLabel]',
+            },
             value: association.value,
             isolateId: isolateId,
             evaluateName: mapEntryEvaluateName(parentEvaluateName, key),
@@ -332,15 +341,21 @@ class DebugVariables {
     InstanceRef ref,
     String? isolateId,
   ) async {
-    if (ref.kind == InstanceKind.kNull) return 'null';
+    if (ref.kind == InstanceKind.kNull) {
+      return 'null';
+    }
 
     final preview = ref.valueAsString;
-    if (ref.valueAsStringIsTruncated != true) return preview;
+    if (ref.valueAsStringIsTruncated != true) {
+      return preview;
+    }
 
     final longer = await _stringPrefix(ref, isolateId);
     final shown = longer?.valueAsString ?? preview ?? '';
     final length = longer?.length ?? ref.length;
-    if (length != null && shown.length >= length) return shown;
+    if (length != null && shown.length >= length) {
+      return shown;
+    }
 
     return switch (length) {
       final fullLength? => '$shown… ($fullLength characters)',
@@ -394,7 +409,9 @@ class DebugVariables {
   }) async {
     final service = _service();
     final isolateId = _isolateId();
-    if (service == null || isolateId == null) return null;
+    if (service == null || isolateId == null) {
+      return null;
+    }
 
     final stopEnded = _stopEnded;
     final evaluation = service.evaluateInFrame(
@@ -409,7 +426,9 @@ class DebugVariables {
         evaluation,
         stopEnded.future.then((_) => null),
       ]).timeout(_evaluationTimeout);
-      if (response == null) return _resumedError;
+      if (response == null) {
+        return _resumedError;
+      }
 
       final result = switch (response) {
         InstanceRef instanceRef => LumideDebugEvaluationResult(
@@ -425,7 +444,9 @@ class DebugVariables {
         Sentinel(:final valueAsString?) => evaluationError(valueAsString),
         _ => evaluationError('The expression gave no value'),
       };
-      if (stopEnded.isCompleted) return _resumedError;
+      if (stopEnded.isCompleted) {
+        return _resumedError;
+      }
 
       return result;
     } on TimeoutException {
@@ -463,13 +484,17 @@ class DebugVariables {
   /// The compiler's own messages, such as "Undefined name 'foo'.", without
   /// the location in the file it compiles the expression in.
   static String? _compilerMessages(String? output) {
-    if (output == null) return null;
+    if (output == null) {
+      return null;
+    }
 
     final messages = [
       for (final match in _syntheticCompilerError.allMatches(output))
         if (match.group(1) case final message?) message.trim(),
     ];
-    if (messages.isNotEmpty) return messages.join('\n');
+    if (messages.isNotEmpty) {
+      return messages.join('\n');
+    }
 
     final trimmed = output.trim();
     return switch (trimmed.isEmpty) {
@@ -481,7 +506,9 @@ class DebugVariables {
   String _rpcErrorMessage(RPCError error) {
     final isCompilationError =
         error.code == RPCErrorKind.kExpressionCompilationError.code;
-    if (!isCompilationError) return error.message;
+    if (!isCompilationError) {
+      return error.message;
+    }
 
     return _compilerMessages(error.details) ?? error.message;
   }
@@ -490,7 +517,9 @@ class DebugVariables {
   /// exception:" heading and stack trace.
   String _errorRefMessage(ErrorRef error) {
     final message = error.message;
-    if (message == null || message.trim().isEmpty) return 'Evaluation failed';
+    if (message == null || message.trim().isEmpty) {
+      return 'Evaluation failed';
+    }
 
     return switch (error.kind) {
       ErrorKind.kUnhandledException => _exceptionText(message),
