@@ -9,7 +9,7 @@
 
 ### 🐛 Bug Fixes
 
-- Expanding a variable while debugging shows its own fields, never another stack frame's locals.
+- Show a variable's own fields when you expand it while debugging, never another stack frame's locals.
 - Fail an expression in a watch, the debug console, a breakpoint condition or a logpoint that runs longer than 10 seconds, or whose app resumes, exits or restarts meanwhile, instead of waiting for it forever.
 
 ## 1.17.0 (2026-11-14)
