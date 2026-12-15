@@ -2044,6 +2044,7 @@ class RunService implements TestDebugger {
         return;
 
       case EventKind.kResume:
+        _clearFrameCache();
         await _updateDebugSession(
           state: LumideDebugSessionState.running,
           statusMessage: 'Running',
@@ -2266,6 +2267,7 @@ class RunService implements TestDebugger {
   }
 
   Future<void> _applyPausedDebugState(Event event) async {
+    _clearFrameCache();
     final stoppedReason = _stoppedReasonForEvent(event);
     final statusMessage = await _statusMessageForEvent(event);
 

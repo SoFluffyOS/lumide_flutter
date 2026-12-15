@@ -1,3 +1,9 @@
+## Unreleased
+
+### 🐛 Bug Fixes
+
+- Expanding a variable while debugging shows its own fields, never another stack frame's locals.
+
 ## 1.17.0 (2026-11-14)
 
 ### ✨ Enhancements

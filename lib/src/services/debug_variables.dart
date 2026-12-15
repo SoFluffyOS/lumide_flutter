@@ -2,8 +2,22 @@ import 'package:lumide_api/lumide_api.dart';
 import 'package:path/path.dart' as path;
 import 'package:vm_service/vm_service.dart';
 
-class _VariableReferenceEntry {
-  const _VariableReferenceEntry({
+/// What a variables reference handed to Lumide stands for.
+sealed class _VariablesReference {
+  const _VariablesReference();
+}
+
+/// A frame's locals.
+final class _ScopeReference extends _VariablesReference {
+  const _ScopeReference({required this.variables, required this.isolateId});
+
+  final List<BoundVariable> variables;
+  final String? isolateId;
+}
+
+/// The children of a value, such as an object's fields.
+final class _ValueReference extends _VariablesReference {
+  const _ValueReference({
     required this.value,
     required this.isolateId,
     this.evaluateName,
@@ -16,6 +30,10 @@ class _VariableReferenceEntry {
 
 /// The stack frames, variables and evaluations of the paused isolate the
 /// debugger shows.
+///
+/// Scopes and expandable values share one series of variables references
+/// that only grows for the life of this object, so a reference from an
+/// earlier stop, or a late reply to one, never names something else.
 class DebugVariables {
   DebugVariables({
     required VmService? Function() service,
@@ -30,16 +48,23 @@ class DebugVariables {
   final Future<void> Function(String message, [Object? error]) _logError;
 
   final Map<int, Frame> _framesById = {};
-  final Map<int, List<BoundVariable>> _variablesByFrameId = {};
-  final Map<int, _VariableReferenceEntry> _variableReferencesById = {};
-  int _nextVariableReference = 1;
+  final Map<int, int> _scopeReferenceByFrameId = {};
+  final Map<int, _VariablesReference> _references = {};
+  int _nextReference = 1;
 
-  /// Forgets the frames and variables of the last stop.
+  /// Forgets the frames and variables of the last stop, when the isolate
+  /// resumes, stops again or goes away. The references handed out so far
+  /// answer nothing from then on.
   void clear() {
     _framesById.clear();
-    _variablesByFrameId.clear();
-    _variableReferencesById.clear();
-    _nextVariableReference = 1;
+    _scopeReferenceByFrameId.clear();
+    _references.clear();
+  }
+
+  int _addReference(_VariablesReference reference) {
+    final id = _nextReference++;
+    _references[id] = reference;
+    return id;
   }
 
   Future<List<LumideDebugStackFrame>> getStackFrames() async {
@@ -50,7 +75,8 @@ class DebugVariables {
     try {
       final stack = await service.getStack(isolateId);
       final frames = stack.frames ?? const <Frame>[];
-      clear();
+      _framesById.clear();
+      _scopeReferenceByFrameId.clear();
 
       final result = <LumideDebugStackFrame>[];
       for (int index = 0; index < frames.length; index++) {
@@ -65,7 +91,6 @@ class DebugVariables {
 
         final frameId = frame.index ?? index;
         _framesById[frameId] = frame;
-        _variablesByFrameId[frameId] = frame.vars ?? const [];
 
         result.add(
           LumideDebugStackFrame(
@@ -93,11 +118,13 @@ class DebugVariables {
     if (frame == null) return const [];
 
     final variables = frame.vars ?? const <BoundVariable>[];
-    _variablesByFrameId[frameId] = variables;
+    final scopeReference = _scopeReferenceByFrameId[frameId] ??= _addReference(
+      _ScopeReference(variables: variables, isolateId: _isolateId()),
+    );
 
     return [
       LumideDebugScope(
-        id: frameId,
+        id: scopeReference,
         name: 'Locals',
         presentationHint: 'locals',
         namedVariables: variables.length,
@@ -106,15 +133,12 @@ class DebugVariables {
   }
 
   Future<List<LumideDebugVariable>> getVariables(int variablesReference) async {
-    final isolateId = _isolateId();
-    final variables = _variablesByFrameId[variablesReference];
-    if (variables != null) {
-      return _buildDebugVariablesFromBoundVariables(variables, isolateId);
-    }
-
-    final entry = _variableReferencesById[variablesReference];
-    if (entry == null) return const [];
-    return _buildChildVariables(entry);
+    return switch (_references[variablesReference]) {
+      _ScopeReference(:final variables, :final isolateId) =>
+        _buildDebugVariablesFromBoundVariables(variables, isolateId),
+      final _ValueReference reference => _buildChildVariables(reference),
+      null => Future.value(const <LumideDebugVariable>[]),
+    };
   }
 
   Future<List<LumideDebugVariable>> _buildDebugVariablesFromBoundVariables(
@@ -136,7 +160,7 @@ class DebugVariables {
   }
 
   Future<List<LumideDebugVariable>> _buildChildVariables(
-    _VariableReferenceEntry entry,
+    _ValueReference entry,
   ) async {
     if (entry.value case final InstanceRef instanceRef) {
       return _buildInstanceChildVariables(
@@ -249,13 +273,13 @@ class DebugVariables {
       return null;
     }
 
-    final reference = _nextVariableReference++;
-    _variableReferencesById[reference] = _VariableReferenceEntry(
-      value: value,
-      isolateId: isolateId,
-      evaluateName: evaluateName,
+    return _addReference(
+      _ValueReference(
+        value: value,
+        isolateId: isolateId,
+        evaluateName: evaluateName,
+      ),
     );
-    return reference;
   }
 
   bool _isExpandableDebugValue(dynamic value) {
