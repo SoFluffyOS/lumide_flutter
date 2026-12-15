@@ -371,17 +371,89 @@ class DebugVariables {
             result: await _debugValueToString(instanceRef, isolateId),
             type: instanceRef.classRef?.name,
           ),
-        ErrorRef errorRef => LumideDebugEvaluationResult(
-            result: errorRef.message ?? 'Evaluation failed',
-            type: errorRef.kind,
-          ),
-        _ => LumideDebugEvaluationResult(result: response.toString()),
+        ErrorRef errorRef => evaluationError(_errorRefMessage(errorRef)),
+        Sentinel(:final valueAsString?) => evaluationError(valueAsString),
+        _ => evaluationError('The expression gave no value'),
       };
-    } catch (e) {
-      return LumideDebugEvaluationResult(
-        result: 'Evaluation failed: $e',
-        type: 'error',
-      );
+    } on RPCError catch (error) {
+      return evaluationError(_rpcErrorMessage(error));
+    } catch (error) {
+      return evaluationError('$error');
     }
+  }
+
+  /// The type of every failed evaluation's result, whose text is then the
+  /// reason it failed. A value's type is its class name.
+  static const evaluationErrorType = 'error';
+
+  /// A failed evaluation that shows [message].
+  static LumideDebugEvaluationResult evaluationError(String message) {
+    return LumideDebugEvaluationResult(
+      result: message,
+      type: evaluationErrorType,
+    );
+  }
+
+  static final _syntheticCompilerError = RegExp(
+    r'^org-dartlang-debug:synthetic_debug_expression:\d+:\d+: Error: (.*)$',
+    multiLine: true,
+  );
+  static final _stackTraceLine = RegExp(r'^#\d+\s');
+
+  /// The compiler's own messages, such as "Undefined name 'foo'.", without
+  /// the location in the file it compiles the expression in.
+  static String? _compilerMessages(String? output) {
+    if (output == null) return null;
+
+    final messages = [
+      for (final match in _syntheticCompilerError.allMatches(output))
+        if (match.group(1) case final message?) message.trim(),
+    ];
+    if (messages.isNotEmpty) return messages.join('\n');
+
+    final trimmed = output.trim();
+    return switch (trimmed.isEmpty) {
+      true => null,
+      false => trimmed,
+    };
+  }
+
+  String _rpcErrorMessage(RPCError error) {
+    final isCompilationError =
+        error.code == RPCErrorKind.kExpressionCompilationError.code;
+    if (!isCompilationError) return error.message;
+
+    return _compilerMessages(error.details) ?? error.message;
+  }
+
+  /// What an expression that threw threw, without the VM's "Unhandled
+  /// exception:" heading and stack trace.
+  String _errorRefMessage(ErrorRef error) {
+    final message = error.message;
+    if (message == null || message.trim().isEmpty) return 'Evaluation failed';
+
+    return switch (error.kind) {
+      ErrorKind.kUnhandledException => _exceptionText(message),
+      ErrorKind.kLanguageError => _compilerMessages(message) ?? message,
+      _ => message.trim(),
+    };
+  }
+
+  String _exceptionText(String message) {
+    final lines = message.split('\n');
+    final start = switch (lines.first.trim() == 'Unhandled exception:') {
+      true => 1,
+      false => 0,
+    };
+
+    final exceptionLines = lines
+        .skip(start)
+        .takeWhile((line) => !_stackTraceLine.hasMatch(line))
+        .join('\n')
+        .trim();
+    return switch (exceptionLines.isEmpty) {
+      true => message.trim(),
+      false => exceptionLines,
+    };
   }
 }

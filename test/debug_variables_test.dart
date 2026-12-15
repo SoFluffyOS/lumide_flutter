@@ -92,6 +92,66 @@ void main() {
       expect(newReference, greaterThan(newScope));
     });
   });
+
+  group('evaluate', () {
+    test('answers a compile error with the compiler\'s message', () async {
+      service.onEvaluate = (frameIndex, expression) async {
+        throw RPCError.withDetails(
+          'evaluateInFrame',
+          113,
+          'Expression compilation error',
+          details: 'org-dartlang-debug:synthetic_debug_expression:1:1: '
+              "Error: Undefined name 'nope'.\nnope\n^^^^",
+        );
+      };
+
+      final result = await variables.evaluate('nope');
+
+      expect(result?.result, "Undefined name 'nope'.");
+      expect(result?.type, DebugVariables.evaluationErrorType);
+    });
+
+    test('answers an expression that throws with what it threw', () async {
+      service.onEvaluate = (frameIndex, expression) async => ErrorRef(
+            id: 'objects/error',
+            kind: ErrorKind.kUnhandledException,
+            message: 'Unhandled exception:\nBad state: boom\n'
+                '#0      Eval ()\n'
+                '#1      work (file:///app/main.dart:10:3)\n'
+                '<asynchronous suspension>\n',
+          );
+
+      final result = await variables.evaluate('throw StateError("boom")');
+
+      expect(result?.result, 'Bad state: boom');
+      expect(result?.type, DebugVariables.evaluationErrorType);
+    });
+
+    test('answers other failures with the VM\'s reason', () async {
+      service.onEvaluate = (frameIndex, expression) async {
+        throw RPCError('evaluateInFrame', 106, 'Isolate must be paused');
+      };
+
+      final result = await variables.evaluate('value');
+
+      expect(result?.result, 'Isolate must be paused');
+      expect(result?.type, DebugVariables.evaluationErrorType);
+    });
+
+    test('keeps a value whose class is named like an error a value', () async {
+      service.onEvaluate = (frameIndex, expression) async => InstanceRef(
+            id: 'objects/value',
+            kind: InstanceKind.kPlainInstance,
+            classRef:
+                ClassRef(id: 'classes/LanguageError', name: 'LanguageError'),
+          );
+
+      final result = await variables.evaluate('value');
+
+      expect(result?.result, 'Instance of LanguageError');
+      expect(result?.type, 'LanguageError');
+    });
+  });
 }
 
 Frame _frame(int index, List<BoundVariable> locals) {
@@ -153,6 +213,21 @@ class _FakeVmService implements VmService {
       throw RPCError('getObject', 113, 'Unknown object');
     }
     return object;
+  }
+
+  Future<Response> Function(int frameIndex, String expression) onEvaluate =
+      (frameIndex, expression) async => _int(0);
+
+  @override
+  Future<Response> evaluateInFrame(
+    String isolateId,
+    int frameIndex,
+    String expression, {
+    Map<String, String>? scope,
+    bool? disableBreakpoints,
+    String? idZoneId,
+  }) {
+    return onEvaluate(frameIndex, expression);
   }
 
   @override

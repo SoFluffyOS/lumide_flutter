@@ -1,5 +1,9 @@
 ## Unreleased
 
+### ✨ Enhancements
+
+- Show why an expression in a watch or the debug console failed: the compiler's own message, such as `Undefined name 'foo'.`, or what the expression threw.
+
 ### 🐛 Bug Fixes
 
 - Expanding a variable while debugging shows its own fields, never another stack frame's locals.
