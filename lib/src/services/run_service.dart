@@ -2148,12 +2148,14 @@ class RunService implements TestDebugger {
     String expression,
   ) async {
     try {
-      final result = await service.evaluateInFrame(
-        isolateId,
-        0,
-        '($expression).toString()',
-        disableBreakpoints: true,
-      );
+      final result = await service
+          .evaluateInFrame(
+            isolateId,
+            0,
+            '($expression).toString()',
+            disableBreakpoints: true,
+          )
+          .timeout(DebugVariables.defaultEvaluationTimeout);
       if (result case InstanceRef(:final valueAsString?)) return valueAsString;
       if (result case ErrorRef(:final message?)) throw StateError(message);
       throw StateError('No value');
@@ -2175,12 +2177,14 @@ class RunService implements TestDebugger {
     String expression,
   ) async {
     try {
-      final result = await service.evaluateInFrame(
-        isolateId,
-        0,
-        expression,
-        disableBreakpoints: true,
-      );
+      final result = await service
+          .evaluateInFrame(
+            isolateId,
+            0,
+            expression,
+            disableBreakpoints: true,
+          )
+          .timeout(DebugVariables.defaultEvaluationTimeout);
       if (result
           case InstanceRef(kind: InstanceKind.kBool, :final valueAsString)) {
         return valueAsString == 'true';
@@ -2486,6 +2490,7 @@ class RunService implements TestDebugger {
   Future<void> _disconnectVmService() async {
     _vmGeneration++;
     _isConnectingToVmService = false;
+    _clearFrameCache();
     final inspector = _widgetInspector;
     _widgetInspector = null;
     final service = _vmService;

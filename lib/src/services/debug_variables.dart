@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:lumide_api/lumide_api.dart';
 import 'package:lumide_flutter/src/services/debug_evaluate_names.dart';
 import 'package:path/path.dart' as path;
@@ -40,9 +42,20 @@ class DebugVariables {
     required VmService? Function() service,
     required String? Function() isolateId,
     required Future<void> Function(String message, [Object? error]) logError,
+    Duration evaluationTimeout = defaultEvaluationTimeout,
   })  : _service = service,
         _isolateId = isolateId,
-        _logError = logError;
+        _logError = logError,
+        _evaluationTimeout = evaluationTimeout;
+
+  /// How long an expression may run before its evaluation fails.
+  static const defaultEvaluationTimeout = Duration(seconds: 10);
+
+  final Duration _evaluationTimeout;
+
+  /// Completes when the current stop ends, failing the evaluations still
+  /// waiting for the VM.
+  Completer<void> _stopEnded = Completer<void>();
 
   final VmService? Function() _service;
   final String? Function() _isolateId;
@@ -60,6 +73,10 @@ class DebugVariables {
     _framesById.clear();
     _scopeReferenceByFrameId.clear();
     _references.clear();
+
+    final ended = _stopEnded;
+    _stopEnded = Completer<void>();
+    ended.complete();
   }
 
   int _addReference(_VariablesReference reference) {
@@ -379,16 +396,22 @@ class DebugVariables {
     final isolateId = _isolateId();
     if (service == null || isolateId == null) return null;
 
-    try {
-      final resolvedFrameId = frameId ?? 0;
-      final response = await service.evaluateInFrame(
-        isolateId,
-        resolvedFrameId,
-        expression,
-        disableBreakpoints: true,
-      );
+    final stopEnded = _stopEnded;
+    final evaluation = service.evaluateInFrame(
+      isolateId,
+      frameId ?? 0,
+      expression,
+      disableBreakpoints: true,
+    );
 
-      return switch (response) {
+    try {
+      final response = await Future.any<Response?>([
+        evaluation,
+        stopEnded.future.then((_) => null),
+      ]).timeout(_evaluationTimeout);
+      if (response == null) return _resumedError;
+
+      final result = switch (response) {
         InstanceRef instanceRef => LumideDebugEvaluationResult(
             result: await _debugValueToString(instanceRef, isolateId),
             type: instanceRef.classRef?.name,
@@ -402,6 +425,12 @@ class DebugVariables {
         Sentinel(:final valueAsString?) => evaluationError(valueAsString),
         _ => evaluationError('The expression gave no value'),
       };
+      if (stopEnded.isCompleted) return _resumedError;
+
+      return result;
+    } on TimeoutException {
+      final seconds = _evaluationTimeout.inSeconds;
+      return evaluationError('The expression ran longer than $seconds seconds');
     } on RPCError catch (error) {
       return evaluationError(_rpcErrorMessage(error));
     } catch (error) {
@@ -412,6 +441,10 @@ class DebugVariables {
   /// The type of every failed evaluation's result, whose text is then the
   /// reason it failed. A value's type is its class name.
   static const evaluationErrorType = 'error';
+
+  static final _resumedError = evaluationError(
+    'The program resumed before the expression finished',
+  );
 
   /// A failed evaluation that shows [message].
   static LumideDebugEvaluationResult evaluationError(String message) {

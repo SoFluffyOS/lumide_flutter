@@ -320,6 +320,80 @@ void main() {
       expect(result?.type, DebugVariables.evaluationErrorType);
     });
 
+    test('fails an expression that runs too long', () async {
+      final slow = DebugVariables(
+        service: () => service,
+        isolateId: () => 'isolates/1',
+        logError: (message, [error]) async {},
+        evaluationTimeout: const Duration(milliseconds: 10),
+      );
+      service.onEvaluate =
+          (frameIndex, expression) => Completer<Response>().future;
+
+      final result = await slow.evaluate('while (true) {}');
+
+      expect(result?.type, DebugVariables.evaluationErrorType);
+      expect(result?.result, contains('ran longer than'));
+    });
+
+    test('fails an evaluation in flight when the isolate resumes', () async {
+      final reply = Completer<Response>();
+      service.onEvaluate = (frameIndex, expression) => reply.future;
+
+      final pending = variables.evaluate('box');
+      variables.clear();
+      reply.complete(_object('objects/a'));
+      final result = await pending;
+
+      expect(result?.type, DebugVariables.evaluationErrorType);
+      expect(result?.result, contains('resumed'));
+      expect(result?.variablesReference, isNull);
+    });
+
+    test('fails an evaluation when the VM service goes away', () async {
+      service.onEvaluate = (frameIndex, expression) async {
+        throw RPCError('evaluateInFrame', 112, 'Service has disappeared');
+      };
+
+      final result = await variables.evaluate('box');
+
+      expect(result?.result, 'Service has disappeared');
+      expect(result?.type, DebugVariables.evaluationErrorType);
+    });
+
+    test('answers evaluations sent at once each with its own value', () async {
+      final replies = <String, Completer<Response>>{};
+      service.onEvaluate = (frameIndex, expression) =>
+          (replies[expression] = Completer<Response>()).future;
+      for (final name in ['a', 'b', 'c']) {
+        service.objects['objects/$name'] = Instance(
+          id: 'objects/$name',
+          kind: InstanceKind.kPlainInstance,
+          fields: [BoundField(name: 'name', value: _string(name))],
+        );
+      }
+
+      final pending = [
+        for (final name in ['a', 'b', 'c']) variables.evaluate(name),
+      ];
+      for (final name in ['c', 'a', 'b']) {
+        replies[name]?.complete(_object('objects/$name'));
+      }
+      final results = await Future.wait(pending);
+
+      final references = {
+        for (final result in results) result?.variablesReference,
+      };
+      expect(references, hasLength(3));
+      final names = [
+        for (final result in results)
+          (await variables.getVariables(result?.variablesReference ?? 0))
+              .single
+              .value,
+      ];
+      expect(names, ['a', 'b', 'c']);
+    });
+
     test('keeps a value whose class is named like an error a value', () async {
       service.onEvaluate = (frameIndex, expression) async => InstanceRef(
             id: 'objects/value',
@@ -358,6 +432,15 @@ InstanceRef _int(int value) {
     kind: InstanceKind.kInt,
     classRef: ClassRef(id: 'classes/int', name: 'int'),
     valueAsString: '$value',
+  );
+}
+
+InstanceRef _string(String value) {
+  return InstanceRef(
+    id: 'objects/string-$value',
+    kind: InstanceKind.kString,
+    classRef: ClassRef(id: 'classes/String', name: 'String'),
+    valueAsString: value,
   );
 }
 
