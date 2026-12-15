@@ -365,6 +365,11 @@ class DebugVariables {
         InstanceRef instanceRef => LumideDebugEvaluationResult(
             result: await _debugValueToString(instanceRef, isolateId),
             type: instanceRef.classRef?.name,
+            variablesReference: _createVariablesReference(
+              instanceRef,
+              isolateId,
+              evaluateName: expression,
+            ),
           ),
         ErrorRef errorRef => evaluationError(_errorRefMessage(errorRef)),
         Sentinel(:final valueAsString?) => evaluationError(valueAsString),

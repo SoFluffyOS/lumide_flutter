@@ -178,6 +178,45 @@ void main() {
   });
 
   group('evaluate', () {
+    test('lets a structured value expand until the isolate resumes', () async {
+      service.objects['objects/a'] = Instance(
+        id: 'objects/a',
+        kind: InstanceKind.kPlainInstance,
+        fields: [BoundField(name: 'size', value: _int(7))],
+      );
+      service.onEvaluate =
+          (frameIndex, expression) async => _object('objects/a');
+
+      final first = await variables.evaluate('a ?? b');
+      final children = await variables.getVariables(
+        first?.variablesReference ?? 0,
+      );
+
+      expect(children.single.value, '7');
+      expect(children.single.evaluateName, '(a ?? b).size');
+
+      variables.clear();
+      final second = await variables.evaluate('a ?? b');
+
+      expect(await variables.getVariables(first?.variablesReference ?? 0),
+          isEmpty);
+      expect(second?.variablesReference,
+          greaterThan(first?.variablesReference ?? 0));
+      expect(
+        await variables.getVariables(second?.variablesReference ?? 0),
+        hasLength(1),
+      );
+    });
+
+    test('gives a plain value no reference', () async {
+      service.onEvaluate = (frameIndex, expression) async => _int(3);
+
+      final result = await variables.evaluate('1 + 2');
+
+      expect(result?.result, '3');
+      expect(result?.variablesReference, isNull);
+    });
+
     test('answers a compile error with the compiler\'s message', () async {
       service.onEvaluate = (frameIndex, expression) async {
         throw RPCError.withDetails(
