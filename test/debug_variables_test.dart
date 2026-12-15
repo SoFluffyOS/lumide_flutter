@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:lumide_api/lumide_api.dart';
 import 'package:lumide_flutter/src/services/debug_variables.dart';
 import 'package:test/test.dart';
 import 'package:vm_service/vm_service.dart';
@@ -93,6 +94,89 @@ void main() {
     });
   });
 
+  group('evaluate names', () {
+    Future<List<LumideDebugVariable>> childrenOf(Instance object) async {
+      service.stack = Stack(
+        frames: [
+          _frame(0, [
+            _local('value', _object(object.id ?? '', kind: object.kind)),
+            _local(':sync_op', _int(0)),
+          ]),
+        ],
+      );
+      service.objects[object.id ?? ''] = object;
+
+      await variables.getStackFrames();
+      final scope = (await variables.getScopes(0)).single.id;
+      final locals = await variables.getVariables(scope);
+      expect(locals.first.evaluateName, 'value');
+      expect(locals.last.evaluateName, isNull);
+
+      return variables.getVariables(locals.first.variablesReference ?? 0);
+    }
+
+    test('names record fields', () async {
+      final children = await childrenOf(
+        Instance(
+          id: 'objects/record',
+          kind: InstanceKind.kRecord,
+          fields: [
+            BoundField(name: 1, value: _int(1)),
+            BoundField(name: 'label', value: _int(2)),
+          ],
+        ),
+      );
+
+      expect(children.map((child) => child.name), [r'$1', 'label']);
+      expect(
+        children.map((child) => child.evaluateName),
+        [r'value.$1', 'value.label'],
+      );
+    });
+
+    test('names set elements by position', () async {
+      final children = await childrenOf(
+        Instance(
+          id: 'objects/set',
+          kind: InstanceKind.kSet,
+          elements: [_int(10), _int(20)],
+        ),
+      );
+
+      expect(
+        children.map((child) => child.evaluateName),
+        ['value.elementAt(0)', 'value.elementAt(1)'],
+      );
+    });
+
+    test('names map entries with literal keys only', () async {
+      final children = await childrenOf(
+        Instance(
+          id: 'objects/map',
+          kind: InstanceKind.kMap,
+          associations: [
+            MapAssociation(
+              key: InstanceRef(
+                id: 'objects/key',
+                kind: InstanceKind.kString,
+                valueAsString: 'name',
+              ),
+              value: _int(1),
+            ),
+            MapAssociation(key: _object('objects/box'), value: _int(2)),
+          ],
+        ),
+      );
+
+      expect(children.map((child) => child.name),
+          ["['name']", '[Instance of Box]']);
+      expect(
+        children.map((child) => child.evaluateName),
+        ["value['name']", null],
+      );
+    });
+  });
+
   group('evaluate', () {
     test('answers a compile error with the compiler\'s message', () async {
       service.onEvaluate = (frameIndex, expression) async {
@@ -179,10 +263,10 @@ InstanceRef _int(int value) {
   );
 }
 
-InstanceRef _object(String id) {
+InstanceRef _object(String id, {String? kind}) {
   return InstanceRef(
     id: id,
-    kind: InstanceKind.kPlainInstance,
+    kind: kind ?? InstanceKind.kPlainInstance,
     classRef: ClassRef(id: 'classes/Box', name: 'Box'),
   );
 }

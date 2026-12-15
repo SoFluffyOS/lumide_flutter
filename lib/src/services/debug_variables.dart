@@ -1,4 +1,5 @@
 import 'package:lumide_api/lumide_api.dart';
+import 'package:lumide_flutter/src/services/debug_evaluate_names.dart';
 import 'package:path/path.dart' as path;
 import 'package:vm_service/vm_service.dart';
 
@@ -147,12 +148,16 @@ class DebugVariables {
   ) async {
     final result = <LumideDebugVariable>[];
     for (final variable in variables) {
+      final name = variable.name;
       result.add(
         await _buildDebugVariable(
-          name: variable.name ?? '<unnamed>',
+          name: name ?? '<unnamed>',
           value: variable.value,
           isolateId: isolateId,
-          evaluateName: variable.name,
+          evaluateName: switch (name) {
+            final local? when isDartIdentifier(local) => local,
+            _ => null,
+          },
         ),
       );
     }
@@ -191,18 +196,18 @@ class DebugVariables {
       final result = <LumideDebugVariable>[];
 
       for (final field in object.fields ?? const <BoundField>[]) {
-        final fieldName =
-            field.name?.toString() ?? field.decl?.name ?? '<field>';
+        final accessName = fieldAccessName(field);
         result.add(
           await _buildDebugVariable(
-            name: fieldName,
+            name: accessName ?? '<field>',
             value: field.value,
             isolateId: isolateId,
-            evaluateName: _fieldEvaluateName(parentEvaluateName, field.name),
+            evaluateName: memberEvaluateName(parentEvaluateName, accessName),
           ),
         );
       }
 
+      final isSet = object.kind == InstanceKind.kSet;
       final elements = object.elements ?? const <dynamic>[];
       for (int index = 0; index < elements.length; index++) {
         result.add(
@@ -210,21 +215,26 @@ class DebugVariables {
             name: '[$index]',
             value: elements[index],
             isolateId: isolateId,
-            evaluateName: parentEvaluateName == null
-                ? null
-                : '$parentEvaluateName[$index]',
+            evaluateName: elementEvaluateName(
+              parentEvaluateName,
+              index,
+              isSet: isSet,
+            ),
           ),
         );
       }
 
       for (final association
           in object.associations ?? const <MapAssociation>[]) {
-        final keyLabel = await _debugValueToString(association.key, isolateId);
+        final key = association.key;
+        final keyLabel =
+            mapKeyLiteral(key) ?? await _debugValueToString(key, isolateId);
         result.add(
           await _buildDebugVariable(
             name: '[${keyLabel.isEmpty ? '<key>' : keyLabel}]',
             value: association.value,
             isolateId: isolateId,
+            evaluateName: mapEntryEvaluateName(parentEvaluateName, key),
           ),
         );
       }
@@ -295,21 +305,6 @@ class DebugVariables {
         },
       _ => false,
     };
-  }
-
-  String? _fieldEvaluateName(String? parentEvaluateName, dynamic fieldName) {
-    if (parentEvaluateName == null) return null;
-    return switch (fieldName) {
-      final String name when _isValidDartIdentifier(name) =>
-        '$parentEvaluateName.$name',
-      _ => null,
-    };
-  }
-
-  static final _dartIdentifierRegex = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
-
-  bool _isValidDartIdentifier(String value) {
-    return _dartIdentifierRegex.hasMatch(value);
   }
 
   Future<String?> _getSafeDebugStringValue(

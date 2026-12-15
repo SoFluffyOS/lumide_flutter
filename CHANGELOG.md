@@ -3,6 +3,7 @@
 ### ✨ Enhancements
 
 - Show why an expression in a watch or the debug console failed: the compiler's own message, such as `Undefined name 'foo'.`, or what the expression threw.
+- Add record fields, set elements and map entries with a simple key to the watches from the Variables pane. Record fields show as `$1` and `$2`, and map keys as Dart writes them, such as `['name']`.
 
 ### 🐛 Bug Fixes
 
